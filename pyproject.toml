@@ -125,6 +125,11 @@ exclude-newer = "2026-11-09T09:48:30Z"
 # browser-harness 0.1.14 was published 2026-11-24 08:17 UTC; only it moves past the freeze.
 exclude-newer-package = { browser-harness = "2026-12-07T05:00:00Z" }
 
+[tool.uv.workspace]
+members = [
+    "my-agent",
+]
+
 [dependency-groups]
 dev = [
     "ruff==0.14.14",
