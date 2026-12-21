@@ -26,6 +26,7 @@ dependencies = [
     "python-dotenv==1.2.4",
     "uuid7==0.1.0",
     "mcp==2.3.0",
+    "pyautogui>=0.9.54",
 ]
 # browser-harness: CDP daemon, browser helpers, CLI, auth (also pulls cdp-use, fetch-use, websockets)
 # genai-prices: cost per run (imported directly). pydantic-ai-slim[openai,anthropic,google]: agent loop (Anthropic and Google built in so model strings just work) (keep it below 3 when bumping the pin: the engine uses its capabilities API); OpenAI Responses (official API, gateway) and chat completions (base_url)
