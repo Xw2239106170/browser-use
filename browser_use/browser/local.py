@@ -399,18 +399,24 @@ class LocalBrowser:
 		headless: bool | None = None,
 		user_data_dir: str | Path | None = None,
 		profile: str | None = None,
+		enable_webmcp: bool = False,
 	) -> str:
 		"""Launch Chrome; returns its browser websocket URL. profile: copy that Chrome profile into a temp dir first.
 		user_data_dir: a dedicated dir that is kept (default: a temp dir deleted on stop)."""
 		try:
-			return self._start(executable_path, headless, user_data_dir, profile)
+			return self._start(executable_path, headless, user_data_dir, profile, enable_webmcp)
 		except BaseException:
 			if self._stopped:  # stop() ran mid-start: a profile copy still running in this thread recreated the dir
 				self._remove_tmp()
 			raise
 
 	def _start(
-		self, executable_path: str | None, headless: bool | None, user_data_dir: str | Path | None, profile: str | None
+		self,
+		executable_path: str | None,
+		headless: bool | None,
+		user_data_dir: str | Path | None,
+		profile: str | None,
+		enable_webmcp: bool = False,
 	) -> str:
 		binary = find_binary(executable_path, chrome_only=profile is not None)
 		headless = not has_display() if headless is None else headless
@@ -426,6 +432,8 @@ class LocalBrowser:
 			(udd / 'DevToolsActivePort').unlink(missing_ok=True)  # a stale one from an earlier run
 		self.user_data_dir = udd
 		args = chrome_args(udd, headless=headless, fresh=profile is None, profile_directory=directory)
+		if enable_webmcp:
+			args.insert(-1, '--enable-features=WebMCP')
 		try:
 			return self._launch(binary, args)
 		except RuntimeError as e:  # Linux without user namespaces or a setuid sandbox helper (some CI runners, VMs)

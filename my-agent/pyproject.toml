@@ -1,7 +1,7 @@
 [project]
 name = "my-agent"
 version = "0.1.0"
-description = "Add your description here"
+description = "Controlled local Web Agent perception and execution experiments"
 readme = "README.md"
 authors = [
     { name = "Biu", email = "2239106170@qq.com" }
@@ -9,10 +9,11 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "browser-use==1.0.12",
+    "websockets>=15,<16",
 ]
 
 [project.scripts]
-my-agent = "my_agent:main"
+my-agent = "my_agent.runner:main"
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]

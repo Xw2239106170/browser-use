@@ -325,7 +325,7 @@ def _dumps_call(expression: str) -> bool:
 	return (isinstance(func, ast.Attribute) and func.attr == 'dumps') or (isinstance(func, ast.Name) and func.id == 'dumps')
 
 
-def _outputs(output_type: Any) -> list[Any]:
+def _outputs(output_type: Any, *, enable_repl: bool = True) -> list[Any]:
 	adapter = TypeAdapter(output_type)
 
 	def clean(ctx: RunContext[Session], value: Any) -> Any:
@@ -413,6 +413,8 @@ def _outputs(output_type: Any) -> list[Any]:
 		'return': output_type,
 	}
 	on_text.__annotations__ = {'ctx': RunContext[Session], 'text': str, 'return': output_type}
+	if not enable_repl:
+		return [TextOutput(on_text), ToolOutput(finish, name='finish', description='Submit the final result.')]
 	return [
 		TextOutput(on_text),
 		ToolOutput(
@@ -550,6 +552,9 @@ class BrowserLoop(AbstractCapability[Session]):
 	bounded rate-limit retries per inference and one other transient retry per run; a deadline per model request;
 	no strict flag on tools Pydantic AI would send as strict without checking them (strict_tools)."""
 
+	def __init__(self, *, enable_repl: bool = True):
+		self.enable_repl = enable_repl
+
 	async def prepare_tools(self, ctx: RunContext[Session], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
 		return strict_tools(ctx.model, tool_defs)
 
@@ -596,10 +601,12 @@ class BrowserLoop(AbstractCapability[Session]):
 			if s.budget_hit:
 				s.finalizing = True
 				s.rec.delivery()
-				ctx.enqueue(DELIVER_NOW)
+				ctx.enqueue(DELIVER_NOW if self.enable_repl else 'Budget nearly exhausted. Deliver the result now with finish.')
 		if s.finalizing:  # restrict this very request
 			settings: dict[str, Any] = dict(request_context.model_settings or {})  # resolved before this hook
 			settings['tool_choice'] = UNFORCED if s.unforced else delivery_tool_choice(request_context.model, settings)
+			if not self.enable_repl and settings['tool_choice'] == DELIVERY_TOOLS:
+				settings['tool_choice'] = ['finish']
 			request_context.model_settings = cast(Any, settings)
 		return request_context
 
@@ -1380,13 +1387,16 @@ def build_agent(
 	mode: str | None = 'default',
 	tools: Sequence[Any] = (),
 	model_settings: dict | None = None,
+	enable_repl: bool = True,
 ) -> Agent[Session, Any]:
 	"""mode='ultrafast' appends AX_PROMPT (the `bu` helpers) to the system prompt; the Repl needs the same mode.
+	enable_repl=False exposes only the supplied tools and finish, with caller-provided instructions.
 	tools: extra Pydantic AI tools (Tools().functions). model_settings: merged over the defaults. compact_at_tokens: the
 	server-side compaction threshold (default 150k, at most 65% of the window); elsewhere an extra trigger next to
 	bu-pi's. max_context_chars: bu-pi's character budget for client-side compaction (Compaction.max_chars; no effect with server-side compaction). reasoning_effort=None
 	sends no effort (the gateway then applies the alias's own: bu-fast medium, bu-ultrafast low, bu-smart high)."""
 	mode = check_mode(mode)
+	browser_loop = BrowserLoop(enable_repl=enable_repl)
 	model = model_ref(model)
 	kind = model_kind(model)
 	reasoning = reasoning_supported(model)
@@ -1410,7 +1420,7 @@ def build_agent(
 			LazyCompaction(token_threshold=compact_at_tokens),
 			StreamResponses(),
 			overflow,
-			BrowserLoop(),
+			browser_loop,
 			Recording(),
 		]
 		skip_responses_transform()  # bu-pi's Node SDK sends the body as is
@@ -1420,7 +1430,7 @@ def build_agent(
 		settings = {'openai_reasoning_effort': 'none'} if _openai_reasoning_on_chat(model) else {}
 		if _wants_cache(model, 'openrouter' if isinstance(model, OpenRouterModel) else 'chat', model_settings):
 			settings['cache'] = True
-		capabilities = [Compaction(compact_at_tokens, max_context_chars), BrowserLoop(), Recording()]
+		capabilities = [Compaction(compact_at_tokens, max_context_chars), browser_loop, Recording()]
 	else:  # other providers: unified thinking (dropped where the profile has none), the provider's own max_tokens
 		settings = {'thinking': reasoning_effort or 'medium'} if reasoning else {}
 		system = model.split(':', 1)[0] if isinstance(model, str) else str(getattr(model, 'system', ''))
@@ -1439,18 +1449,20 @@ def build_agent(
 			adaptive = profile.get('anthropic_supports_adaptive_thinking', False)
 			if reasoning and adaptive and 'anthropic_thinking' not in own and own.get('thinking') is not False:
 				settings = {**settings, 'anthropic_thinking': {'type': 'adaptive', 'display': 'summarized'}}
-		capabilities = [Compaction(compact_at_tokens, max_context_chars), BrowserLoop(), Recording()]
+		capabilities = [Compaction(compact_at_tokens, max_context_chars), browser_loop, Recording()]
 	model_own = getattr(model, 'settings', None) or {}
 	agent = Agent(
 		model,
 		deps_type=Session,
 		defer_model_check=True,
-		output_type=_outputs(output_type),
-		instructions=f'{SYSTEM_PROMPT}{AX_PROMPT if mode == "ultrafast" else ""}\n{instructions}'.strip(),
+		output_type=_outputs(output_type, enable_repl=enable_repl),
+		instructions=f'{SYSTEM_PROMPT}{AX_PROMPT if mode == "ultrafast" else ""}\n{instructions}'.strip()
+		if enable_repl
+		else instructions,
 		# sequential: parallel python calls of one response run one after another, each timed from its own start (bu-pi
 		# executionMode 'sequential'). Timed at the call, a queued cell waited for the REPL on its stale budget and ran past
 		# the delivery point (rc1 Sonnet bub2-002 hit the hard timeout).
-		tools=[Tool(python, max_retries=TOOL_RETRIES, sequential=True), *tools],
+		tools=[Tool(python, max_retries=TOOL_RETRIES, sequential=True), *tools] if enable_repl else list(tools),
 		# a Model's own settings sit below the Agent's in Pydantic AI: a default here would override them (thinking=False)
 		model_settings=cast(Any, {**{k: v for k, v in settings.items() if k not in model_own}, **(model_settings or {})}),
 		# 'tools' is the budget Pydantic AI gives a tool name that does not exist, and that name's count never resets:
@@ -1462,6 +1474,9 @@ def build_agent(
 		retries={'tools': TOOL_RETRIES, 'output': TOOL_RETRIES},
 		capabilities=capabilities,
 	)
+
+	if not enable_repl:
+		return agent
 
 	@agent.instructions
 	def workspace(ctx: RunContext[Session]) -> str:  # bu-pi src/agent.ts:275; V2 deliverables went outside it

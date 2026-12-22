@@ -906,10 +906,14 @@ version = "0.1.0"
 source = { editable = "my-agent" }
 dependencies = [
     { name = "browser-use" },
+    { name = "websockets" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "browser-use", editable = "." }]
+requires-dist = [
+    { name = "browser-use", editable = "." },
+    { name = "websockets", specifier = ">=15,<16" },
+]
 
 [[package]]
 name = "nodeenv"
