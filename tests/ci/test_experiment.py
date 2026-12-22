@@ -1,7 +1,13 @@
 """Local-only regression checks for the experiment workspace member."""
 
+import csv
 import json
+import sys
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from conftest import script
@@ -130,3 +136,97 @@ async def test_desktop_stops_typing_when_foreground_changes(lab, monkeypatch):
 	with pytest.raises(RuntimeError, match='lost foreground focus'):
 		await desktop.execute(lab.Action(kind='type_text', text='123'))
 	desktop.gui.write.assert_called_once_with('1', _pause=False)
+
+
+def test_website_config_and_cli_overrides(lab, tmp_path):
+	path = tmp_path / 'website.toml'
+	path.write_text(
+		'model="qwen3:8b"\nheaded=true\nmax_steps=30\nwait_ms=750\n[website]\nurl="https://example.com/"\ntask="Read title"\n',
+		encoding='utf-8',
+	)
+	config = lab.parse_settings(
+		['--config', str(path), '--url', 'https://example.org/catalog', '--task', '查看目录', '--no-headed']
+	)
+	assert str(config.website.url) == 'https://example.org/catalog'
+	assert config.website.task == '查看目录' and not config.headed and config.model == 'qwen3:8b'
+	assert config.wait_ms == 750 and config.max_steps == 30
+	assert lab.parse_settings([]).website is None
+
+
+@pytest.mark.parametrize(
+	'args',
+	[
+		['--url', 'https://example.org', '--task', 'Read title'],
+		['--url', 'https://example.org', '--model', 'local'],
+		['--task', 'Read title', '--model', 'local'],
+		['--url', 'file:///index.html', '--task', 'Read title', '--model', 'local'],
+	],
+)
+def test_invalid_website_settings_rejected_before_launch(lab, args):
+	with pytest.raises(SystemExit) as exc:
+		lab.parse_settings(args)
+	assert exc.value.code == 2
+
+
+@pytest.fixture
+def website_server(tmp_path):
+	site = tmp_path / 'site'
+	site.mkdir()
+	with ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=str(site))) as server:
+		thread = Thread(target=server.serve_forever, daemon=True)
+		thread.start()
+		try:
+			yield site, f'http://127.0.0.1:{server.server_port}'
+		finally:
+			server.shutdown()
+			thread.join()
+
+
+def test_configured_website_task_uses_real_navigation_and_page_verdict(
+	lab, chrome_binary, tmp_path, monkeypatch, capsys, website_server
+):
+	site, origin = website_server
+	(site / 'start.html').write_text(
+		'<meta charset="utf-8"><form action="result.html"><input name="q" autofocus></form>', encoding='utf-8'
+	)
+	(site / 'result.html').write_text('<meta charset="utf-8"><h1>查询完成</h1>', encoding='utf-8')
+	task = '搜索浏览器'
+	model, seen = script(
+		('observe', {}),
+		('act', {'action': {'kind': 'type_text', 'text': '浏览器'}}),
+		('observe', {}),
+		('act', {'action': {'kind': 'press_key', 'key': 'Enter'}}),
+		('observe', {}),
+		('finish', {'result': 'Search completed', 'success': False}),
+	)
+	monkeypatch.setattr(lab, 'ChatOpenAI', lambda **kwargs: model)
+	monkeypatch.setattr(lab, 'fixture', lambda: pytest.fail('Website mode started the built-in form'))
+	output = tmp_path / 'results'
+	config = tmp_path / 'run.toml'
+	url = f'{origin}/start.html'
+	config.write_text(f'model="local"\n[website]\nurl="{url}"\ntask="{task}"\nexpected_text="查询完成"\n', encoding='utf-8-sig')
+	monkeypatch.setattr(sys, 'argv', ['my-agent', '--config', str(config), '--output', str(output), '--wait-ms', '500'])
+	assert lab.main() == 0, capsys.readouterr()
+	assert task in str(seen[0])
+	assert 'Search completed' in capsys.readouterr().out
+	row = json.loads(next(output.glob('*/run.json')).read_text(encoding='utf-8'))
+	assert row['success'] and not row['model_success'] and row['success_source'] == 'expected_text'
+	assert row['start_url'] == url and row['wait_ms'] == 500
+	final = urlsplit(row['final_url'])
+	assert final.path == '/result.html' and parse_qs(final.query) == {'q': ['浏览器']}
+	assert 'page' not in row and 'requests' not in row
+	with next(output.glob('batch-*.csv')).open(encoding='utf-8-sig') as file:
+		summary = next(csv.DictReader(file))
+	assert summary['submissions'] == summary['input_events'] == '' and summary['success'] == 'True'
+
+
+async def test_website_network_reads_same_origin_json_outside_fixture_api(lab, chrome_binary, tmp_path, website_server):
+	site, origin = website_server
+	(site / 'catalog').mkdir()
+	(site / 'catalog' / 'index.html').write_text('<script>fetch("/items.json")</script>', encoding='utf-8')
+	(site / 'items.json').write_text('{"items":["pen"]}', encoding='utf-8')
+	model, _ = script(('observe', {}), ('finish', {'result': 'pen', 'success': True}))
+	website = lab.Website(url=f'{origin}/catalog/', task='List the items')
+	row = await lab.run_trial(tmp_path, lab.Mode.NETWORK, 'cdp', headless=True, llm=model, website=website, wait_ms=500)
+	assert row['success'] and row['success_source'] == 'model', row.get('error')
+	assert row['trace'][0]['data'] == [{'network': [{'path': '/items.json', 'status': 200, 'json': {'items': ['pen']}}]}]

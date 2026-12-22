@@ -4,6 +4,7 @@ import base64
 import json
 from enum import StrEnum
 from io import BytesIO
+from urllib.parse import urlsplit
 
 from PIL import Image
 from pydantic_ai import BinaryContent
@@ -29,7 +30,7 @@ DOM_TREE = """(() => {
     const rect = node.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     return {tag:node.localName, id:node.id, name:node.name, type:node.type,
-      value:node.value, focused:node === document.activeElement,
+      value:node.type === 'password' ? undefined : node.value, focused:node === document.activeElement,
       box:[rect.x, rect.y, rect.width, rect.height], children:Array.from(node.childNodes, read).filter(Boolean)};
   }
   return read(document.body);
@@ -38,6 +39,7 @@ DOM_TREE = """(() => {
 HTML_TEXT = """(() => {
   const html = document.body.cloneNode(true);
   html.querySelectorAll('script,style,noscript').forEach(node => node.remove());
+  html.querySelectorAll('input[type=password],input[type=hidden]').forEach(node => node.removeAttribute('value'));
   return {html:html.innerHTML, text:document.body.innerText};
 })()"""
 
@@ -47,10 +49,11 @@ BROWSER_STATE = """({url:location.href, title:document.title, ready:document.rea
 
 
 class Observer:
-	def __init__(self, page: Page, mode: Mode, url: str, viewport: tuple[int, int]):
+	def __init__(self, page: Page, mode: Mode, url: str, viewport: tuple[int, int], *, website: bool = False):
 		self.page = page
 		self.mode = mode
-		self.url = url
+		self.origin = urlsplit(url)[:2]
+		self.website = website
 		self.viewport = viewport
 		self.responses = {}
 
@@ -66,21 +69,35 @@ class Observer:
 		return BinaryContent(data=data, media_type='image/png')
 
 	async def _network(self):
-		# A protocol round trip drains queued events before looking up completed JSON responses.
-		await self.page.call('Browser.getVersion')
+		# Re-check the committed origin after redirects. Only include JSON from the active origin.
+		if self.website:
+			origin = urlsplit(await self.page.js('location.origin'))[:2]
+			if self.origin != origin:
+				self.responses.clear()
+				self.origin = origin
+		else:
+			await self.page.call('Browser.getVersion')
 		finished = {e['params']['requestId'] for e in self.page.events if e['method'] == 'Network.loadingFinished'}
 		for event in list(self.page.events):
 			if event['method'] != 'Network.responseReceived':
 				continue
 			params = event['params']
 			key, response = params['requestId'], params['response']
-			if key in self.responses or key not in finished or not response['url'].startswith(self.url + 'api/'):
+			url = urlsplit(response['url'])
+			if key in self.responses or key not in finished or url[:2] != self.origin:
 				continue
-			if response['mimeType'] != 'application/json':
+			if not self.website and not url.path.startswith('/api/'):
 				continue
-			payload = await self.page.call('Network.getResponseBody', requestId=key)
-			raw = base64.b64decode(payload['body']) if payload['base64Encoded'] else payload['body']
-			self.responses[key] = dict(path=response['url'][len(self.url) - 1 :], status=response['status'], json=json.loads(raw))
+			if response['mimeType'] != 'application/json' and not response['mimeType'].endswith('+json'):
+				continue
+			entry = dict(path=url.path, status=response['status'])
+			try:
+				payload = await self.page.call('Network.getResponseBody', requestId=key)
+				raw = base64.b64decode(payload['body']) if payload['base64Encoded'] else payload['body']
+				entry['json'] = json.loads(raw)
+			except (ValueError, RuntimeError) as exc:
+				entry['error'] = str(exc)
+			self.responses[key] = entry
 		return list(self.responses.values())
 
 	async def _webmcp(self):
@@ -99,13 +116,24 @@ class Observer:
 				elif event['method'] == 'WebMCP.toolsRemoved':
 					for tool in event['params']['tools']:
 						tools.pop(tool['toolId'], None)
-			if not tools:
+			if not tools and not self.website:
 				raise RuntimeError('No native WebMCP tools reported by the fixture. Check Chromium WebMCP support.')
 			return list(tools.values())
 		finally:
 			await self.page.call('WebMCP.disable')
 
 	async def read(self) -> list:
+		parts = await self._read()
+		if self.website:
+			for i, part in enumerate(parts):
+				if isinstance(part, BinaryContent):
+					continue
+				text = json.dumps(part, ensure_ascii=False, separators=(',', ':'))
+				if len(text) > 20_000:
+					parts[i] = {'truncated': True, 'content': text[:20_000]}
+		return parts
+
+	async def _read(self) -> list:
 		match self.mode:
 			case Mode.DOM:
 				return [{'dom': await self.page.js(DOM_TREE)}]

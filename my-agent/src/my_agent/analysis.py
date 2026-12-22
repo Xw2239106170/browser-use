@@ -9,6 +9,9 @@ def summarize(record: dict) -> dict:
 		key: record.get(key)
 		for key in (
 			'run_id',
+			'start_url',
+			'final_url',
+			'success_source',
 			'policy',
 			'model',
 			'browser',
@@ -32,9 +35,9 @@ def summarize(record: dict) -> dict:
 		model_ms=sum(step['model_ms'] for step in record.get('decisions', [])),
 		execute_ms=sum(event['elapsed_ms'] for event in actions),
 		wait_ms=sum(event.get('wait_ms', 0) for event in actions),
-		page_events=len(events),
-		input_events=sum(event['type'] == 'input' for event in events),
-		submissions=sum(request['method'] == 'POST' for request in record.get('requests', [])),
+		page_events=len(events) if 'page' in record else None,
+		input_events=sum(event['type'] == 'input' for event in events) if 'page' in record else None,
+		submissions=sum(request['method'] == 'POST' for request in record['requests']) if 'requests' in record else None,
 	)
 	return row
 

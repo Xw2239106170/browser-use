@@ -66,8 +66,6 @@ class Page:
 					self.events.append(json.loads(await self.socket.recv()))
 		except TimeoutError as exc:
 			raise TimeoutError('The experiment page did not load within 30s') from exc
-		if not await self.js('window.ready?.then(() => true)'):
-			raise RuntimeError('Fixture did not initialize')
 		await self.call('Page.setLifecycleEventsEnabled', enabled=False)
 		await self.call('Page.disable')
 

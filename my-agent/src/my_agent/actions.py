@@ -18,7 +18,7 @@ class Action(BaseModel):
 	kind: Literal['click', 'type_text', 'press_key', 'scroll']
 	x: int | None = Field(default=None, ge=0)
 	y: int | None = Field(default=None, ge=0)
-	text: str | None = Field(default=None, pattern=r'^[a-z0-9 -]{1,80}$')
+	text: str | None = Field(default=None, min_length=1, max_length=500, pattern=r'^[^\x00-\x1f\x7f]+$')
 	key: Literal['Tab', 'Enter', 'Backspace'] | None = None
 	amount: int | None = Field(default=None, ge=-10, le=10)
 
@@ -68,7 +68,7 @@ def screen_point(x: int, y: int, viewport: tuple[int, int], rect: tuple[int, int
 class DesktopExecutor:
 	"""The foreground Chrome render widget supplies the physical viewport origin and size on Windows."""
 
-	def __init__(self, pid: int, viewport: tuple[int, int]):
+	def __init__(self, pid: int, viewport: tuple[int, int], *, fixture: bool = True):
 		if sys.platform != 'win32':
 			raise RuntimeError('PyAutoGUI viewport calibration requires Windows')
 		import pyautogui
@@ -76,6 +76,7 @@ class DesktopExecutor:
 		self.gui = pyautogui
 		self.pid = pid
 		self.viewport = viewport
+		self.fixture = fixture
 
 	async def wait_for_focus(self):
 		"""Allow a newly launched window to receive focus before the trial starts."""
@@ -85,9 +86,9 @@ class DesktopExecutor:
 				return
 			except RuntimeError:
 				if attempt == 4:
-					print('请在 15 秒内将本次实验的 Input lab 窗口切换到前台。', flush=True)
+					print('请在 15 秒内将本次实验打开的浏览器窗口切换到前台。', flush=True)
 				await asyncio.sleep(0.2)
-		raise RuntimeError('Input lab did not receive foreground focus within 16 seconds')
+		raise RuntimeError('Experiment browser did not receive foreground focus within 16 seconds')
 
 	def _foreground(self):
 		user = ctypes.windll.user32
@@ -97,7 +98,7 @@ class DesktopExecutor:
 		user.GetWindowThreadProcessId(window, ctypes.byref(pid))
 		title = ctypes.create_unicode_buffer(512)
 		user.GetWindowTextW(window, title, len(title))
-		if pid.value != self.pid or not title.value.startswith('Input lab'):
+		if pid.value != self.pid or (self.fixture and not title.value.startswith('Input lab')):
 			raise RuntimeError('Experiment tab lost foreground focus')
 		return window
 
