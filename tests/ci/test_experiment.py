@@ -149,8 +149,84 @@ def test_website_config_and_cli_overrides(lab, tmp_path):
 	)
 	assert str(config.website.url) == 'https://example.org/catalog'
 	assert config.website.task == '查看目录' and not config.headed and config.model == 'qwen3:8b'
+	assert config.llm is not None and config.llm.provider == 'ollama'
 	assert config.wait_ms == 750 and config.max_steps == 30
 	assert lab.parse_settings([]).website is None
+
+
+def test_llm_provider_factory_uses_provider_defaults(lab, monkeypatch):
+	from my_agent.llm import LLMConfig
+
+	monkeypatch.setenv('DEEPSEEK_API_KEY', 'deepseek-test-key')
+	config = LLMConfig(provider='deepseek', model='deepseek-chat')
+	llm = lab.create_llm(config, chat_openai_cls=lambda **kwargs: kwargs)
+	assert llm == {
+		'model': 'deepseek-chat',
+		'api_key': 'deepseek-test-key',
+		'base_url': 'https://api.deepseek.com/v1',
+	}
+
+	config = LLMConfig(provider='openai', model='gpt-test')
+	monkeypatch.setenv('OPENAI_API_KEY', 'openai-test-key')
+	llm = lab.create_llm(config, chat_openai_cls=lambda **kwargs: kwargs)
+	assert llm == {'model': 'gpt-test', 'api_key': 'openai-test-key'}
+
+
+def test_llm_provider_factory_supports_native_anthropic_and_custom_endpoint(lab, monkeypatch):
+	from my_agent.llm import LLMConfig
+
+	monkeypatch.setenv('ANTHROPIC_API_KEY', 'anthropic-test-key')
+	anthropic = lab.create_llm(
+		LLMConfig(provider='claude', model='claude-test'),
+		chat_anthropic_cls=lambda *args, **kwargs: (args, kwargs),
+	)
+	assert anthropic == (('claude-test',), {'api_key': 'anthropic-test-key'})
+
+	monkeypatch.setenv('CUSTOM_API_KEY', 'custom-test-key')
+	custom = lab.create_llm(
+		LLMConfig(
+			provider='openai-compatible',
+			model='custom-model',
+			base_url='https://llm.example.test/v1',
+			api_key_env='CUSTOM_API_KEY',
+		),
+		chat_openai_cls=lambda **kwargs: kwargs,
+	)
+	assert custom['base_url'] == 'https://llm.example.test/v1'
+	assert custom['api_key'] == 'custom-test-key'
+
+
+def test_llm_provider_factory_fails_before_browser_for_missing_key(lab, monkeypatch):
+	from my_agent.llm import LLMConfig
+
+	monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
+	with pytest.raises(ValueError, match='DEEPSEEK_API_KEY'):
+		lab.create_llm(LLMConfig(provider='deepseek', model='deepseek-chat'))
+	with pytest.raises(ValueError, match='api_key_env'):
+		lab.create_llm(
+			LLMConfig(provider='openai-compatible', model='remote-model', base_url='https://llm.example.test/v1')
+		)
+	local = lab.create_llm(
+		LLMConfig(provider='openai-compatible', model='local-model', base_url='http://127.0.0.1:8000/v1'),
+		chat_openai_cls=lambda **kwargs: kwargs,
+	)
+	assert local['api_key'] == 'local'
+
+
+def test_llm_cli_overrides_provider_config(lab, tmp_path, monkeypatch):
+	path = tmp_path / 'llm.toml'
+	path.write_text(
+		'[llm]\nprovider="openai"\nmodel="gpt-config"\napi_key_env="OPENAI_API_KEY"\n'
+		'[website]\nurl="https://example.org"\ntask="Read title"\n',
+		encoding='utf-8',
+	)
+	config = lab.parse_settings(
+		['--config', str(path), '--provider', 'deepseek', '--model', 'deepseek-chat', '--api-key-env', 'DEEPSEEK_API_KEY']
+	)
+	assert config.llm is not None
+	assert config.llm.provider == 'deepseek'
+	assert config.llm.model == 'deepseek-chat'
+	assert config.llm.api_key_env == 'DEEPSEEK_API_KEY'
 
 
 @pytest.mark.parametrize(

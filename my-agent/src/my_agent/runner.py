@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import sys
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -20,6 +21,7 @@ from .actions import Action, Backend, CDPExecutor, DesktopExecutor
 from .analysis import summarize, write_summary
 from .config import Settings, Website, parse_settings
 from .fixture import CODE, TASK, fixture
+from .llm import create_llm
 from .observation import Mode, Observer
 from .page import local_page
 
@@ -151,6 +153,7 @@ async def run_trial(
 	max_steps: int = 16,
 	website: Website | None = None,
 	wait_ms: int = 150,
+	provider: str | None = None,
 ):
 	if website and llm is None:
 		raise ValueError('Website tasks require a model')
@@ -168,6 +171,7 @@ async def run_trial(
 		executor=backend,
 		headless=headless,
 		policy='replay' if llm is None else 'agent',
+		provider=provider or getattr(llm, 'provider', None),
 		model=getattr(llm, 'model', None),
 		max_steps=max_steps,
 		wait_ms=wait_ms,
@@ -238,7 +242,7 @@ async def run_trial(
 async def batch(args: Settings):
 	modes = list(Mode) if args.observation == 'all' else [args.observation]
 	backends: list[Backend] = ['cdp', 'pyautogui'] if args.executor == 'all' else [args.executor]
-	llm = ChatOpenAI(model=args.model, base_url='http://127.0.0.1:11434/v1', api_key='ollama') if args.model else None
+	llm = create_llm(args.llm, chat_openai_cls=ChatOpenAI) if args.llm else None
 	failed = 0
 	rows = []
 	for _ in range(args.repeat):
@@ -253,6 +257,7 @@ async def batch(args: Settings):
 					max_steps=args.max_steps,
 					website=args.website,
 					wait_ms=args.wait_ms,
+					provider=args.llm.provider if args.llm else None,
 				)
 				if args.website and row.get('answer'):
 					print(row['answer'])
@@ -278,4 +283,8 @@ async def batch(args: Settings):
 
 
 def main():
-	return asyncio.run(batch(parse_settings()))
+	try:
+		return asyncio.run(batch(parse_settings()))
+	except (ImportError, ValueError) as exc:
+		print(f'模型配置错误: {exc}', file=sys.stderr)
+		return 2

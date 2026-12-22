@@ -1,6 +1,4 @@
 # 从仓库根目录运行 uv run --package my-agent my-agent --config my-agent/configs/website.toml
-# model 填写本机 Ollama 已安装且支持工具调用的模型名。
-model = "qwen3:8b"
 observation = "dom"
 executor = "cdp"
 headed = true
@@ -8,6 +6,20 @@ max_steps = 30
 wait_ms = 750
 repeat = 1
 output = "my-agent/runs"
+
+# provider 决定 API 协议，model 名称直接传给对应供应商。
+[llm]
+provider = "ollama"
+model = "qwen3:8b"
+# 远程供应商只填写环境变量名，不要把密钥写入配置文件。
+#api_key_env = "DEEPSEEK_API_KEY"
+#base_url = "https://api.deepseek.com/v1"
+
+# 新增模型供应商配置
+#[llm]
+#provider = "deepseek"
+#model = "deepseek-v4-flash"
+#api_key_env = "DEEPSEEK_API_KEY"
 
 [website]
 url = "https://example.com/"

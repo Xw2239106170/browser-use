@@ -13,6 +13,7 @@ def summarize(record: dict) -> dict:
 			'final_url',
 			'success_source',
 			'policy',
+			'provider',
 			'model',
 			'browser',
 			'headless',

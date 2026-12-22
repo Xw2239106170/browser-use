@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .actions import Backend
+from .llm import LLMConfig
 from .observation import Mode
 
 
@@ -22,7 +23,7 @@ class Website(BaseModel):
 class Settings(BaseModel):
 	model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 	website: Website | None = None
-	model: str | None = Field(default=None, min_length=1)
+	llm: LLMConfig | None = None
 	observation: Mode | Literal['all'] = Mode.DOM
 	executor: Backend | Literal['all'] = 'cdp'
 	headed: bool = False
@@ -31,13 +32,36 @@ class Settings(BaseModel):
 	wait_ms: int = Field(default=150, ge=0)
 	output: Path = Path('my-agent/runs')
 
+	@model_validator(mode='before')
+	@classmethod
+	def migrate_legacy_model_config(cls, data):
+		if not isinstance(data, dict):
+			return data
+		data = dict(data)
+		legacy_names = ('model', 'provider', 'api_key_env', 'base_url', 'temperature', 'reasoning_effort')
+		legacy = {name: data.pop(name) for name in legacy_names if name in data}
+		if legacy:
+			llm = data.get('llm')
+			if llm is None:
+				data['llm'] = legacy
+			elif isinstance(llm, dict):
+				data['llm'] = {**legacy, **llm}
+			else:
+				raise ValueError('llm must be a TOML table')
+		return data
+
 	@model_validator(mode='after')
 	def check_run(self):
-		if self.website and not self.model:
+		if self.website and not self.llm:
 			raise ValueError('Website tasks require --model or a model in the TOML file. Replay is local only.')
 		if self.executor != 'cdp' and (not self.headed or sys.platform != 'win32'):
 			raise ValueError('PyAutoGUI requires Windows and --headed')
 		return self
+
+	@property
+	def model(self) -> str | None:
+		"""Compatibility view for callers that used ``Settings.model`` before provider support."""
+		return self.llm.model if self.llm else None
 
 
 def parse_settings(argv: list[str] | None = None) -> Settings:
@@ -51,7 +75,12 @@ def parse_settings(argv: list[str] | None = None) -> Settings:
 	parser.add_argument('--observation', choices=[*list(Mode), 'all'])
 	parser.add_argument('--executor', choices=['cdp', 'pyautogui', 'all'])
 	parser.add_argument('--headed', action=argparse.BooleanOptionalAction, help='Show the temporary Chromium window')
-	parser.add_argument('--model', help='Local Ollama model with tool calling support')
+	parser.add_argument('--provider', help='LLM provider, such as ollama, openai, deepseek or anthropic')
+	parser.add_argument('--model', help='Model name. The name is passed to the selected provider unchanged')
+	parser.add_argument('--api-key-env', help='Environment variable containing the provider API key')
+	parser.add_argument('--base-url', help='Override the provider endpoint, for OpenAI-compatible services')
+	parser.add_argument('--temperature', type=float)
+	parser.add_argument('--reasoning-effort', choices=['none', 'low', 'medium', 'high'])
 	parser.add_argument('--repeat', type=int)
 	parser.add_argument('--max-steps', type=int)
 	parser.add_argument('--wait-ms', type=int, help='Wait after each action, in milliseconds')
@@ -65,6 +94,15 @@ def parse_settings(argv: list[str] | None = None) -> Settings:
 			if not isinstance(data.get('website', {}), dict):
 				parser.error('website must be a TOML table')
 			data.setdefault('website', {}).update(overrides)
+		llm_options = {
+			name: options.pop(name)
+			for name in ('provider', 'model', 'api_key_env', 'base_url', 'temperature', 'reasoning_effort')
+			if name in options
+		}
+		if llm_options:
+			if data.get('llm') is not None and not isinstance(data['llm'], dict):
+				parser.error('llm must be a TOML table')
+			data.setdefault('llm', {}).update(llm_options)
 		return Settings.model_validate({**data, **options})
 	except (OSError, UnicodeError, tomllib.TOMLDecodeError, ValidationError) as exc:
 		parser.error(str(exc))

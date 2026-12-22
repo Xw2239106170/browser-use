@@ -4,7 +4,37 @@
 
 ## 在指定网站执行任务
 
-编辑 [configs/website.toml](configs/website.toml)。将 `[website]` 下的 `url` 改为完整的 HTTP(S) 起始网址，`task` 改为任务描述。文件顶部的 `model` 填写本机 Ollama 已安装且支持工具调用的模型名，可通过 `ollama list` 查看。中文输入选 `executor = "cdp"`。
+编辑 [configs/website.toml](configs/website.toml)。将 `[website]` 下的 `url` 改为完整的 HTTP(S) 起始网址，`task` 改为任务描述。`[llm]` 中的 `provider` 选择供应商，`model` 填写供应商支持的模型名。中文输入选 `executor = "cdp"`。
+
+支持的供应商包括 `ollama`、`openai`、`deepseek`、`anthropic`、`google`、`openrouter` 和 `openai-compatible`。模型名保持为普通字符串，因此新增模型只需要修改配置。远程供应商的密钥放在环境变量中，配置文件只保存变量名。
+
+DeepSeek 示例
+
+```toml
+[llm]
+provider = "deepseek"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_API_KEY"
+```
+
+Claude 示例
+
+```toml
+[llm]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+api_key_env = "ANTHROPIC_API_KEY"
+```
+
+自定义 OpenAI 兼容服务示例
+
+```toml
+[llm]
+provider = "openai-compatible"
+model = "qwen-max"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+api_key_env = "DASHSCOPE_API_KEY"
+```
 
 ```powershell
 uv run --package my-agent my-agent --config my-agent/configs/website.toml
@@ -16,6 +46,12 @@ uv run --package my-agent my-agent --config my-agent/configs/website.toml
 uv run --package my-agent my-agent --url "https://example.com/" --task "读取页面主标题并概括用途" --model qwen3:8b --observation dom --executor cdp --headed
 ```
 
+命令行也可以选择供应商
+
+```powershell
+uv run --package my-agent my-agent --url "https://example.com/" --task "读取页面主标题" --provider deepseek --model deepseek-chat --observation dom --executor cdp --headed
+```
+
 网站任务在一个标签页中运行，使用模型决策。每次从全新的浏览器配置启动。登录状态与日常浏览器相互独立。只想运行一次时，保留单个感知方式、单个执行器和 `repeat = 1`。选择两个 `all` 会对同一网站实际执行 16 次任务。
 
 | 设置 | 作用 |
@@ -23,10 +59,12 @@ uv run --package my-agent my-agent --url "https://example.com/" --task "读取�
 | `observation`、`executor` | 选择下表中的感知方式，以及 `cdp` 或 `pyautogui`。各自支持 `all` |
 | `headed` | 显示窗口。命令行用 `--headed` 或 `--no-headed`。PyAutoGUI 需要 Windows 前台窗口，支持可打印 ASCII 输入 |
 | `max_steps`、`wait_ms` | 限制模型请求轮数，设置网页初次加载后及每个动作后的等待毫秒数 |
+| `llm.provider`、`llm.model` | 选择供应商并填写模型名。模型名不会被程序限制在固定列表中 |
+| `llm.api_key_env`、`llm.base_url` | 指定密钥环境变量和可选的兼容接口地址 |
 | `output` | 结果目录。相对路径从当前工作目录计算。终端打印回答与结果路径 |
 | `[website].expected_text` | 可选。在模型结束后检查最终页面可见文字是否包含该字符串，区分大小写。命令行用 `--expected-text` |
 
-运行记录中的 `start_url`、`final_url` 和 `answer` 分别保存起始网址、最终网址和回答。设置 `expected_text` 时，`success_source` 为 `expected_text`，模型自己的判断单独保存在 `model_success`。省略时，`success_source` 为 `model`，按模型显式报告的成功与否计分，纯文本回答缺少判定时标记为 `unverified`。网站模式的页面事件数和服务端提交次数留空，仅内置实验页提供这些测量值。
+运行记录中的 `provider`、`model`、`start_url`、`final_url` 和 `answer` 分别保存供应商、模型、起始网址、最终网址和回答。API Key 不会写入记录。设置 `expected_text` 时，`success_source` 为 `expected_text`，模型自己的判断单独保存在 `model_success`。省略时，`success_source` 为 `model`，按模型显式报告的成功与否计分，纯文本回答缺少判定时标记为 `unverified`。网站模式的页面事件数和服务端提交次数留空，仅内置实验页提供这些测量值。
 
 ## 内置表单实验
 
@@ -42,7 +80,7 @@ Windows 上可运行完整的 16 组。两种执行器都使用有界面浏览�
 uv run --package my-agent my-agent --observation all --executor all --headed
 ```
 
-指定 `--model` 后改由本机 Ollama 的 OpenAI 兼容接口（127.0.0.1:11434）决策。使用已安装的、支持工具调用的模型，截图与混合组还需要图像输入能力。模型通过 Browser Use 循环调用 `observe`、`act`，最后通过 `finish` 或文本交付。每个动作消耗一次观察。实验工具集关闭了 Python 执行和 REPL 表达式交付。
+指定 `--model` 后由 `[llm]` 选择的供应商决策。Ollama 默认使用本机 `127.0.0.1:11434` 的 OpenAI 兼容接口。使用支持工具调用的模型，截图与混合组还需要图像输入能力。模型通过 Browser Use 循环调用 `observe`、`act`，最后通过 `finish` 或文本交付。每个动作消耗一次观察。实验工具集关闭了 Python 执行和 REPL 表达式交付。
 
 ```powershell
 uv run --package my-agent my-agent --observation dom --executor cdp --model qwen3:8b --max-steps 16 --repeat 2

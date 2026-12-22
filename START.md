@@ -1,10 +1,22 @@
 # 启动 demo.py
 
-确保 Ollama 已在运行，且 `ollama list` 能看到 `qwen3:8b`。如果模型尚未安装，运行 `ollama pull qwen3:8b`。脚本使用本机的 `http://127.0.0.1:11434/v1`。
+默认配置使用 Ollama。确保 Ollama 已在运行，且 `ollama list` 能看到 `qwen3:8b`。如果模型尚未安装，运行 `ollama pull qwen3:8b`。脚本使用本机的 `http://127.0.0.1:11434/v1`。
+
+也可以在 `my-agent/configs/website.toml` 的 `[llm]` 中选择 `openai`、`deepseek`、`anthropic`、`google`、`openrouter` 或 `openai-compatible`。远程供应商的 API Key 通过 `api_key_env` 指向环境变量。
 
 在仓库根目录执行以下命令，然后输入任务。默认会启动已安装的 Chrome、Chromium 或 Edge，并使用临时浏览器配置。
 
 ```powershell
+uv run python demo.py
+```
+
+交互 demo 使用 `DEMO_*` 环境变量选择供应商。下面的命令使用 DeepSeek
+
+```powershell
+$env:DEMO_PROVIDER = 'deepseek'
+$env:DEMO_MODEL = 'deepseek-chat'
+$env:DEMO_API_KEY_ENV = 'DEEPSEEK_API_KEY'
+$env:DEEPSEEK_API_KEY = '在此设置密钥'
 uv run python demo.py
 ```
 

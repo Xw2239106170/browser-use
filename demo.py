@@ -3,7 +3,24 @@ import os
 import sys
 from contextlib import suppress
 
+from my_agent.llm import LLMConfig, create_llm
+
 from browser_use import Agent, Browser, ChatOpenAI
+
+
+def demo_llm():
+	"""Build the interactive demo model from environment variables.
+
+	The workspace runner uses TOML and CLI settings. The small demo keeps its interactive interface and
+	uses the same provider factory through ``DEMO_*`` variables.
+	"""
+
+	provider = os.environ.get('DEMO_PROVIDER', 'ollama')
+	model = os.environ.get('DEMO_MODEL', 'qwen3:8b')
+	base_url = os.environ.get('DEMO_BASE_URL', '').strip() or None
+	api_key_env = os.environ.get('DEMO_API_KEY_ENV', '').strip() or None
+	config = LLMConfig(provider=provider, model=model, base_url=base_url, api_key_env=api_key_env)
+	return create_llm(config, chat_openai_cls=ChatOpenAI)
 
 
 async def main() -> int:
@@ -15,13 +32,13 @@ async def main() -> int:
 		print('请提供一条 Agent 任务。', file=sys.stderr)
 		return 2
 
+	try:
+		llm = demo_llm()
+	except (ImportError, ValueError) as exc:
+		print(f'模型配置错误: {exc}', file=sys.stderr)
+		return 2
 	cdp_url = os.environ.get('DEMO_CDP_URL', '').strip()
 	browser = Browser(cdp_url=cdp_url, keep_alive=True) if cdp_url else Browser('chromium', keep_alive=True)
-	llm = ChatOpenAI(
-		model='qwen3:8b',
-		base_url='http://127.0.0.1:11434/v1',
-		api_key='ollama',
-	)
 	agent = Agent(task=task, llm=llm, browser=browser, use_vision=False)
 	try:
 		async with agent:
