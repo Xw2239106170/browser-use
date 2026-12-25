@@ -11,6 +11,8 @@ output = "my-agent/runs"
 [llm]
 provider = "ollama"
 model = "qwen3:8b"
+
+
 # 远程供应商只填写环境变量名，不要把密钥写入配置文件。
 #api_key_env = "DEEPSEEK_API_KEY"
 #base_url = "https://api.deepseek.com/v1"
