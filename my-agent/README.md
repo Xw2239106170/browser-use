@@ -46,6 +46,12 @@ uv run --package my-agent my-agent --config my-agent/configs/website.toml
 uv run --package my-agent my-agent --url "https://example.com/" --task "读取页面主标题并概括用途" --model qwen3:8b --observation dom --executor cdp --headed
 ```
 
+任务也可以从 UTF-8 文本文件读取，支持中文、多行和 BOM。`--task-file` 覆盖 TOML 中的 `[website].task`，可以搭配配置文件中的起始网址，或用 `--url` 指定。`--task` 和 `--task-file` 二选一。
+
+```powershell
+uv run --package my-agent my-agent --config my-agent/configs/website.toml --task-file .\Task.txt
+```
+
 命令行也可以选择供应商
 
 ```powershell
@@ -90,7 +96,7 @@ uv run --package my-agent my-agent --observation dom --executor cdp --model qwen
 
 | `--observation` | 每次返回给模型的信息 |
 |---|---|
-| `dom` | 页面主体中的 DOM 层级、文本、控件属性、当前值、焦点和视口矩形 |
+| `dom` | 页面主体中的 DOM 层级、文本、控件属性、当前值、焦点、视口矩形及原生下拉框选项 |
 | `ax` | Chromium 可访问性树中未忽略的节点 |
 | `screenshot` | 视口 PNG，按 CSS 像素归一化 |
 | `html_text` | 去掉脚本和样式后的主体 HTML 与可见文本 |
@@ -101,7 +107,7 @@ uv run --package my-agent my-agent --observation dom --executor cdp --model qwen
 
 执行因素只控制任务中的动作。两组都通过 CDP 启动与连接实验浏览器、打开测试页、等待初始化、获取视口、读取选定的感知数据。网站模式下，每次观察的结构化文本最多保留前 20,000 个字符。所有组均启用相同的 WebMCP 浏览器参数。比较执行器时使用相同的窗口模式、缩放、模型及任务。
 
-点击使用视口 CSS 坐标。PyAutoGUI 通过当前实验进程的 Chromium 渲染窗口矩形换算屏幕坐标。滚动以滚轮刻度表示，正数向下。按键支持 Tab、Enter 和 Backspace。内置表单文本限定为 1 到 80 个小写英文字母、数字、空格或连字符。网站模式单次输入最多 500 个字符。CDP 用 `Input.insertText` 插入文本，桌面端逐字符输入。
+点击使用视口 CSS 坐标。PyAutoGUI 通过当前实验进程的 Chromium 渲染窗口矩形换算屏幕坐标。滚动以滚轮刻度表示，正数向下。按键支持 Tab、Enter、Backspace、ArrowUp、ArrowDown 和 Escape。原生下拉框获得焦点后可用方向键切换选项。内置表单文本限定为 1 到 80 个小写英文字母、数字、空格或连字符。网站模式单次输入最多 500 个字符。CDP 用 `Input.insertText` 插入文本，桌面端逐字符输入。
 
 ## 记录
 

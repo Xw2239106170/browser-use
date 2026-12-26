@@ -70,7 +70,9 @@ def parse_settings(argv: list[str] | None = None) -> Settings:
 	)
 	parser.add_argument('--config', type=Path, help='TOML startup configuration. Explicit CLI options take priority.')
 	parser.add_argument('--url', help='Starting HTTP(S) URL')
-	parser.add_argument('--task', help='Task for the agent on this website')
+	task_args = parser.add_mutually_exclusive_group()
+	task_args.add_argument('--task', help='Task for the agent on this website')
+	task_args.add_argument('--task-file', type=Path, help='Read the website task from a UTF-8 text file')
 	parser.add_argument('--expected-text', help='Check for visible text on the final page')
 	parser.add_argument('--observation', choices=[*list(Mode), 'all'])
 	parser.add_argument('--executor', choices=['cdp', 'pyautogui', 'all'])
@@ -87,8 +89,11 @@ def parse_settings(argv: list[str] | None = None) -> Settings:
 	parser.add_argument('--output', type=Path)
 	options = vars(parser.parse_args(argv))
 	path = options.pop('config', None)
+	task_file = options.pop('task_file', None)
 	try:
 		data = tomllib.loads(path.read_text(encoding='utf-8-sig')) if path else {}
+		if task_file is not None:
+			options['task'] = task_file.read_text(encoding='utf-8-sig')
 		overrides = {name: options.pop(name) for name in Website.model_fields if name in options}
 		if overrides:
 			if not isinstance(data.get('website', {}), dict):

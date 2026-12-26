@@ -19,7 +19,7 @@ class Action(BaseModel):
 	x: int | None = Field(default=None, ge=0)
 	y: int | None = Field(default=None, ge=0)
 	text: str | None = Field(default=None, min_length=1, max_length=500, pattern=r'^[^\x00-\x1f\x7f]+$')
-	key: Literal['Tab', 'Enter', 'Backspace'] | None = None
+	key: Literal['Tab', 'Enter', 'Backspace', 'ArrowUp', 'ArrowDown', 'Escape'] | None = None
 	amount: int | None = Field(default=None, ge=-10, le=10)
 
 	@model_validator(mode='after')
@@ -45,7 +45,7 @@ class CDPExecutor:
 				await self.page.call('Input.insertText', text=action.text)
 			case 'press_key':
 				assert action.key
-				code = {'Enter': 13, 'Tab': 9, 'Backspace': 8}[action.key]
+				code = {'Enter': 13, 'Tab': 9, 'Backspace': 8, 'ArrowUp': 38, 'ArrowDown': 40, 'Escape': 27}[action.key]
 				key = dict(key=action.key, code=action.key, windowsVirtualKeyCode=code)
 				await self.page.call('Input.dispatchKeyEvent', type='keyDown', text='\r' if action.key == 'Enter' else '', **key)
 				await self.page.call('Input.dispatchKeyEvent', type='keyUp', **key)
@@ -141,7 +141,8 @@ class DesktopExecutor:
 					self.gui.write(char, _pause=False)
 			case 'press_key':
 				assert action.key
-				self.gui.press(action.key.lower())
+				key = {'ArrowUp': 'up', 'ArrowDown': 'down', 'Escape': 'esc'}.get(action.key, action.key.lower())
+				self.gui.press(key)
 			case 'scroll':
 				assert action.amount
 				self.gui.scroll(-action.amount, *self._point(1, 1))

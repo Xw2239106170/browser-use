@@ -154,6 +154,16 @@ def test_website_config_and_cli_overrides(lab, tmp_path):
 	assert lab.parse_settings([]).website is None
 
 
+def test_website_task_file_overrides_inline_config(lab, tmp_path):
+	config = tmp_path / 'website.toml'
+	config.write_text('model="local"\n[website]\nurl="https://example.org/"\ntask="Old task"\n', encoding='utf-8')
+	task_file = tmp_path / 'Task.txt'
+	task_file.write_text('阅读活动指南\n总结到场时间', encoding='utf-8-sig')
+	settings = lab.parse_settings(['--config', str(config), '--task-file', str(task_file)])
+	assert settings.website is not None
+	assert settings.website.task == '阅读活动指南\n总结到场时间'
+
+
 def test_llm_provider_factory_uses_provider_defaults(lab, monkeypatch):
 	from my_agent.llm import LLMConfig
 
@@ -256,6 +266,26 @@ def website_server(tmp_path):
 		finally:
 			server.shutdown()
 			thread.join()
+
+
+async def test_cdp_selects_native_option_with_keyboard(lab, chrome_binary):
+	from my_agent.observation import DOM_TREE
+
+	async with lab.local_page(headless=True) as (page, _, _):
+		await page.navigate(
+			'data:text/html,<select><option value="" disabled selected>Choose a time</option>'
+			'<option value="sat">Saturday</option><option value="sun">Sunday</option></select>'
+		)
+		executor = lab.CDPExecutor(page)
+		await executor.execute(lab.Action(kind='press_key', key='Tab'))
+		await executor.execute(lab.Action(kind='press_key', key='ArrowDown'))
+		select = (await page.js(DOM_TREE))['children'][0]
+		assert select['focused'] and select['value'] == 'sat'
+		assert select['options'] == [
+			{'label': 'Choose a time', 'disabled': True, 'selected': False},
+			{'label': 'Saturday', 'disabled': False, 'selected': True},
+			{'label': 'Sunday', 'disabled': False, 'selected': False},
+		]
 
 
 def test_configured_website_task_uses_real_navigation_and_page_verdict(

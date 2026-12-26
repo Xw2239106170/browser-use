@@ -1,16 +1,16 @@
 # 从仓库根目录运行 uv run --package my-agent my-agent --config my-agent/configs/website.toml
-observation = "dom"
+observation = "hybrid"
 executor = "cdp"
 headed = true
-max_steps = 30
+max_steps = 300000000
 wait_ms = 750
 repeat = 1
 output = "my-agent/runs"
 
 # provider 决定 API 协议，model 名称直接传给对应供应商。
-[llm]
-provider = "ollama"
-model = "qwen3:8b"
+#[llm]
+#provider = "ollama"
+#model = "qwen2.5vl:7b"
 
 
 # 远程供应商只填写环境变量名，不要把密钥写入配置文件。
@@ -18,13 +18,13 @@ model = "qwen3:8b"
 #base_url = "https://api.deepseek.com/v1"
 
 # 新增模型供应商配置
-#[llm]
-#provider = "deepseek"
-#model = "deepseek-v4-flash"
-#api_key_env = "DEEPSEEK_API_KEY"
+[llm]
+provider = "deepseek"
+model = "deepseek-v4-flash"
+api_key_env = "DEEPSEEK_API_KEY"
 
 [website]
-url = "https://example.com/"
-task = "读取页面主标题，并用中文概括页面的用途。"
+url = "https://8.152.216.183:9743"
+task = ""
 # 可选。任务结束时检查页面可见文本是否包含指定内容。
-# expected_text = "Example Domain"
+# expected_text = "Example Domain

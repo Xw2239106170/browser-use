@@ -31,6 +31,9 @@ DOM_TREE = """(() => {
     if (!rect.width || !rect.height) return;
     return {tag:node.localName, id:node.id, name:node.name, type:node.type,
       value:node.type === 'password' ? undefined : node.value, focused:node === document.activeElement,
+      options:node instanceof HTMLSelectElement ? Array.from(node.options, option => ({
+        label:option.label, disabled:option.matches(':disabled'), selected:option.selected
+      })) : undefined,
       box:[rect.x, rect.y, rect.width, rect.height], children:Array.from(node.childNodes, read).filter(Boolean)};
   }
   return read(document.body);
